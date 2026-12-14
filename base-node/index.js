@@ -80,7 +80,8 @@ export class BaseNode {
 
     this.unbind = [
       log.on('batch', entries => {
-        let sending = Promise.all([this.sending, this.onAdd(entries)])
+        let previous = this.sending
+        let sending = Promise.all([previous, this.onAdd(entries, previous)])
         this.sending = sending.then(ignore, ignore)
       }),
       connection.on('connecting', () => {
@@ -179,7 +180,7 @@ export class BaseNode {
     return this.emitter.on(event, listener)
   }
 
-  async onAdd(entries) {
+  async onAdd(entries, previous) {
     // `ready` message reports the cache, so it should be updated
     // even for the actions, which we will not send
     for (let [, meta] of entries) {
@@ -219,7 +220,7 @@ export class BaseNode {
         this.error(e)
         return
       }
-      // Connection could be lost during slow `onSend()`
+      await previous
       if (!this.authenticated) return
       let filtered = []
       for (let i = 0; i < results.length; i++) {

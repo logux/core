@@ -245,7 +245,7 @@ test('filters output actions', async () => {
     pair.leftNode.log.add({ type: 'a' }),
     pair.leftNode.log.add({ type: 'b' })
   ])
-  await pair.leftNode.waitFor('synchronized')
+  await pair.wait('left')
   deepStrictEqual(pair.rightNode.log.actions(), [{ type: 'b' }, { type: 'b' }])
 })
 
@@ -624,6 +624,23 @@ test('keeps order on slow onSend', async () => {
     { type: 'a' },
     { type: 'b' },
     { type: 'c' }
+  ])
+})
+
+test('keeps order between batches on slow onSend', async () => {
+  let pair = await createTest(created => {
+    created.leftNode.options.onSend = async (action, meta) => {
+      if (action.type === 'slow') await setTimeout(20)
+      return [action, meta]
+    }
+  })
+  await pair.leftNode.log.add({ type: 'slow' })
+  await pair.leftNode.log.add({ type: 'fast' })
+  await setTimeout(50)
+
+  deepStrictEqual(pair.leftSent.map(syncActions), [
+    [{ type: 'slow' }],
+    [{ type: 'fast' }]
   ])
 })
 
