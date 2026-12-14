@@ -196,11 +196,8 @@ export class MemoryStore {
 
   async get(opts = {}) {
     let index = opts.index
-    let store = this
+    let store = index ? this.indexes[index] || { added: [], entries: [] } : this
     let entries
-    if (index) {
-      store = this.indexes[index] || { added: [], entries: [] }
-    }
     if (opts.order === 'created') {
       entries = store.entries
     } else {

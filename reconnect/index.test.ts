@@ -111,34 +111,18 @@ test('reconnects on timeout and error disconnect', async () => {
   equal(recon.reconnecting, true)
 })
 
-test('proxies connection methods', () => {
-  let sent: Message[] = []
-  let con = {
-    async connect() {
-      this.connected = true
-    },
-    connected: false,
-    destroy() {},
-    disconnect() {
-      this.connected = false
-    },
-    emitter: {},
-    on() {
-      return () => {}
-    },
-    send(msg: Message) {
-      sent.push(msg)
-    }
-  }
-  let recon = new Reconnect(con)
+test('proxies connection methods', async () => {
+  let pair = new TestPair()
+  let recon = new Reconnect(pair.left)
   equal(recon.connected, false)
-  equal(privateMethods(recon).emitter, con.emitter)
+  equal(privateMethods(recon).emitter, privateMethods(pair.left).emitter)
 
-  recon.connect()
+  await recon.connect()
   equal(recon.connected, true)
 
   recon.send(['ping', 1])
-  deepStrictEqual(sent, [['ping', 1]])
+  await pair.wait('right')
+  deepStrictEqual(pair.leftSent, [['ping', 1]])
 
   recon.disconnect()
   equal(recon.connected, false)
