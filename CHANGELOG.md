@@ -2,6 +2,10 @@
 
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+# 0.12.3
+
+- Fixed actions being sent out of order when `onSend()` is asynchronous.
+
 ## 0.12.2
 
 - Does not count the actions of the lost connection.
