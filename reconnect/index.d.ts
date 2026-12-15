@@ -12,7 +12,7 @@ interface ReconnectOptions {
   maxDelay?: number
 
   /**
-   * Minimum delay between re-connecting.
+   * Maximum delay for the first re-connecting. Doubles on every next attempt.
    */
   minDelay?: number
 }

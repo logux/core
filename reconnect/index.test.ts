@@ -266,26 +266,56 @@ test('has dynamic delay', () => {
     minDelay: 1000
   })
 
-  function attemptsIsAround(attempt: number, ms: number): void {
+  function delaysFor(attempt: number): number[] {
     recon.attempts = attempt
-    let time = privateMethods(recon).nextDelay()
-    ok(Math.abs(time - ms) < 1000)
+    let delays: number[] = []
+    for (let i = 0; i < 100; i++) {
+      delays.push(privateMethods(recon).nextDelay())
+    }
+    return delays
   }
 
-  attemptsIsAround(0, 1000)
-  attemptsIsAround(1, 2200)
-  attemptsIsAround(2, 4500)
-  attemptsIsAround(3, 5000)
-
-  function attemptsequal(attempt: number, ms: number): void {
-    recon.attempts = attempt
-    let time = privateMethods(recon).nextDelay()
-    equal(time, ms)
+  function isInRange(attempt: number, max: number): void {
+    let delays = delaysFor(attempt)
+    for (let delay of delays) {
+      ok(delay >= 0 && delay <= max, `${delay} is not in [0, ${max}]`)
+    }
+    ok(new Set(delays).size > 50, 'delays are not random')
   }
 
-  for (let i = 4; i < 100; i++) {
-    attemptsequal(i, 5000)
-  }
+  isInRange(0, 1000)
+  isInRange(1, 2000)
+  isInRange(2, 4000)
+  isInRange(3, 5000)
+  isInRange(99, 5000)
+  isInRange(2000, 5000)
+})
+
+test('has zero delay with zero options', () => {
+  let pair = new TestPair()
+  let recon = new Reconnect(pair.left, { maxDelay: 0, minDelay: 0 })
+  recon.attempts = 2000
+  equal(privateMethods(recon).nextDelay(), 0)
+})
+
+test('resets attempts only after Logux handshake', () => {
+  let pair = new TestPair()
+  let recon = new Reconnect(pair.left)
+  recon.attempts = 3
+
+  privateMethods(pair.left).emitter.emit('connect')
+  equal(recon.attempts, 3)
+
+  privateMethods(pair.left).emitter.emit('message', ['ping', 1])
+  equal(recon.attempts, 3)
+
+  privateMethods(pair.left).emitter.emit('message', [
+    'connected',
+    5,
+    'server',
+    [0, 0]
+  ])
+  equal(recon.attempts, 0)
 })
 
 test('listens for window events', async () => {

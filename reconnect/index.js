@@ -37,7 +37,9 @@ export class Reconnect {
 
     this.unbind = [
       this.connection.on('message', msg => {
-        if (msg[0] === 'error' && FATAL_ERRORS.includes(msg[1])) {
+        if (msg[0] === 'connected') {
+          this.attempts = 0
+        } else if (msg[0] === 'error' && FATAL_ERRORS.includes(msg[1])) {
           this.reconnecting = false
         }
       }),
@@ -45,7 +47,6 @@ export class Reconnect {
         this.connecting = true
       }),
       this.connection.on('connect', () => {
-        this.attempts = 0
         this.connecting = false
       }),
       this.connection.on('disconnect', () => {
@@ -121,11 +122,9 @@ export class Reconnect {
   }
 
   nextDelay() {
-    let base = this.options.minDelay * 2 ** this.attempts
-    let rand = Math.random()
-    let deviation = rand * 0.5 * base
-    if (Math.floor(rand * 10) === 1) deviation = -deviation
-    return Math.min(base + deviation, this.options.maxDelay) || 0
+    let { maxDelay, minDelay } = this.options
+    let ceiling = Math.min(maxDelay, minDelay * 2 ** this.attempts)
+    return Math.random() * ceiling || 0
   }
 
   on(...args) {
