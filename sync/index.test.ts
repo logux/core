@@ -168,6 +168,8 @@ test('checks sync types', async () => {
   let wrongs = [
     ['sync'],
     ['sync', 0, { type: 'a' }],
+    ['sync', 0, null, { id: '1 node', time: 0 }],
+    ['sync', 0, { type: 'a' }, null],
     ['sync', 0, { type: 'a' }, []],
     ['sync', 0, { type: 'a' }, {}],
     ['sync', 0, { type: 'a' }, { id: 0 }],

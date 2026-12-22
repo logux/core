@@ -40,6 +40,7 @@ test('checks types', async () => {
     ['headers'],
     ['headers', true],
     ['headers', 0],
+    ['headers', null],
     ['headers', []],
     ['headers', 'abc'],
     ['headers', {}, 'abc']

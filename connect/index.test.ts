@@ -90,9 +90,11 @@ test('checks types in connect message', async () => {
   let wrongs = [
     ['connect', []],
     ['connect', PROTOCOL, 'client', 0, 'abc'],
+    ['connect', PROTOCOL, 'client', 0, null],
     ['connected', []],
     ['connected', PROTOCOL, 'client', [0]],
     ['connected', PROTOCOL, 'client', [0, 0], 1],
+    ['connected', PROTOCOL, 'client', [0, 0], null],
     ['connected', PROTOCOL, 'client', [0, 0], {}, 1]
   ]
   await Promise.all(

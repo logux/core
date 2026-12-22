@@ -9,7 +9,11 @@ function isString(value) {
 }
 
 function isObject(value) {
-  return typeof value === 'object' && typeof value.length !== 'number'
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof value.length !== 'number'
+  )
 }
 
 function isArray(value) {
