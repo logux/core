@@ -1,2 +1,5 @@
 allowBuilds:
   esbuild: false
+
+minimumReleaseAgeExclude:
+  - check-dts

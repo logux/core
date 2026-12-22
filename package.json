@@ -40,14 +40,14 @@
   "devDependencies": {
     "@logux/oxc-configs": "^1.2.0",
     "@types/ws": "^8.18.2",
-    "better-node-test": "^1.0.0",
-    "check-dts": "^2.0.1",
+    "better-node-test": "^2.0.0",
+    "check-dts": "^2.0.2",
     "eslint-plugin-prefer-let": "^4.2.2",
     "nanospy": "^2.0.2",
-    "oxlint": "^1.97.0",
-    "oxlint-tsgolint": "^7.0.2009",
-    "typescript": "^7.0.2",
-    "ws": "^8.23.2"
+    "oxlint": "^1.99.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "typescript": "^7.1.2",
+    "ws": "^8.23.4"
   },
   "engines": {
     "node": "^22.0.0 || ^24.0.0 || >=26.0.0"
