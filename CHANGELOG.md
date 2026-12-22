@@ -2,6 +2,11 @@
 
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## 0.12.4
+
+- Fixed `TypeError` on `null` in message (by @sofly).
+- Improved reconnect jitter.
+
 ## 0.12.3
 
 - Fixed actions being sent out of order when `onSend()` is asynchronous.
