@@ -788,8 +788,7 @@ test('stays in binary mode on receiving binary message', async () => {
 function rejects(
   connection: WsBinaryConnection<FakeWebSocket>,
   received: Message[],
-  bytes: number[],
-  reason: string
+  bytes: number[]
 ): void {
   let errors: Error[] = []
   let unbind = connection.on('error', e => errors.push(e))
@@ -800,16 +799,12 @@ function rejects(
   equal(errors.length, 1)
   equal(errors[0]!.message, 'Wrong message format')
   let cause = errors[0]!.cause as Error
-  equal(cause.name, 'BinaryDecodeError')
-  equal(cause.message, reason)
+  equal(cause.message, 'Logux binary')
 }
 
 function repeat(byte: number, length: number): number[] {
   return Array.from({ length }, () => byte)
 }
-
-const END = 'Unexpected end of message'
-const LIMIT = 'Size is over the limit'
 
 // Varint for 2 ** 28 - 1, which is over every size limit
 const BIG_SIZE = [0xff, 0xff, 0xff, 0x7f]
@@ -828,64 +823,66 @@ test('supports the biggest safe integer', async () => {
 test('rejects too long numbers', async () => {
   let { connection, received } = await createConnection()
   let long = repeat(0x80, 8)
-  rejects(connection, received, [0x70, ...long, 1], 'Number is too long')
+  rejects(connection, received, [0x70, ...long, 1])
 })
 
 test('rejects unsafe integers', async () => {
   let { connection, received } = await createConnection()
   let big = repeat(0xff, 7)
-  rejects(connection, received, [0x70, ...big, 0x7f], 'Number is too big')
+  rejects(connection, received, [0x70, ...big, 0x7f])
 })
 
 test('rejects numbers without the end', async () => {
   let { connection, received } = await createConnection()
-  rejects(connection, received, [0x70], END)
-  rejects(connection, received, [0x70, 0x80], END)
+  rejects(connection, received, [0x70])
+  rejects(connection, received, [0x70, 0x80])
 })
 
 test('rejects sizes bigger than the rest of the message', async () => {
   let { connection, received } = await createConnection()
   let iv = repeat(0, 12)
   // String
-  rejects(connection, received, [0x65, 3, 0x61, 0x62], END)
+  rejects(connection, received, [0x65, 3, 0x61, 0x62])
   // JSON action
-  rejects(connection, received, [0x73, 1, 1, 0x6a, 3, 0x7b, 0x7d], END)
+  rejects(connection, received, [0x73, 1, 1, 0x6a, 3, 0x7b, 0x7d])
   // Encrypted action
-  rejects(connection, received, [0x73, 1, 1, 0x7a, ...iv.slice(1)], END)
-  rejects(connection, received, [0x73, 1, 1, 0x7a, ...iv, 3, 1, 2], END)
+  rejects(connection, received, [0x73, 1, 1, 0x7a, ...iv.slice(1)])
+  rejects(connection, received, [0x73, 1, 1, 0x7a, ...iv, 3, 1, 2])
   // Actions in sync
-  rejects(connection, received, [0x73, 1, 3, 0x6a, 0], END)
+  rejects(connection, received, [0x73, 1, 3, 0x6a, 0])
   // IDs in 0/clean
-  rejects(connection, received, [0x73, 1, 1, 0x43, 3, 10, 0], END)
+  rejects(connection, received, [0x73, 1, 1, 0x43, 3, 10, 0])
 })
 
 test('rejects sizes over the limit', async () => {
   let { connection, received } = await createConnection()
   let iv = repeat(0, 12)
-  rejects(connection, received, [0x65, ...BIG_SIZE], LIMIT)
-  rejects(connection, received, [0x73, 1, 1, 0x6a, ...BIG_SIZE], LIMIT)
-  rejects(connection, received, [0x73, 1, 1, 0x7a, ...iv, ...BIG_SIZE], LIMIT)
-  rejects(connection, received, [0x73, 1, ...BIG_SIZE], LIMIT)
-  rejects(connection, received, [0x73, 1, 1, 0x43, ...BIG_SIZE], LIMIT)
+  rejects(connection, received, [0x65, ...BIG_SIZE])
+  rejects(connection, received, [0x73, 1, 1, 0x6a, ...BIG_SIZE])
+  rejects(connection, received, [0x73, 1, 1, 0x7a, ...iv, ...BIG_SIZE])
+  rejects(connection, received, [0x73, 1, ...BIG_SIZE])
+  rejects(connection, received, [0x73, 1, 1, 0x43, ...BIG_SIZE])
 })
 
 test('rejects wrong time in ID', async () => {
   let { connection, received } = await createConnection()
-  let reason = 'Wrong time in ID'
   // Signed -1 for action ID and for meta ID
-  rejects(connection, received, [0x73, 1, 1, 0x70, 10, 1], reason)
-  rejects(connection, received, [0x73, 1, 1, 0x70, 10, 0, 2, 0, 1], reason)
+  rejects(connection, received, [0x73, 1, 1, 0x70, 10, 1])
+  rejects(connection, received, [0x73, 1, 1, 0x70, 10, 0, 2, 0, 1])
 
   internal(connection).baseTime = Number.MAX_SAFE_INTEGER
-  rejects(connection, received, [0x73, 1, 1, 0x70, 10, 2], reason)
+  rejects(connection, received, [0x73, 1, 1, 0x70, 10, 2])
 })
 
 test('does not send numbers unsupported by binary protocol', async () => {
   let { connection } = await createConnection()
   for (let value of [Infinity, -Infinity, NaN, -1, 1.5, 2 ** 53]) {
-    throws(() => {
-      connection.send(['ping', value])
-    }, RangeError)
+    throws(
+      () => {
+        connection.send(['ping', value])
+      },
+      { message: 'Logux binary: ' + value, name: 'RangeError' }
+    )
   }
   deepStrictEqual(connection.ws!.sent, [])
 })

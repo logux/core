@@ -13,22 +13,13 @@ const MAX_BYTE_LENGTH = 100 * 1024 * 1024
 // Actions in a single `sync` or IDs in a single `0/clean`
 const MAX_ITEMS = 1_000_000
 
-class BinaryDecodeError extends Error {
-  constructor(message) {
-    super(message)
-    this.name = 'BinaryDecodeError'
-  }
-}
-
 function isUnsigned(value) {
   return Number.isSafeInteger(value) && value >= 0
 }
 
 function encodeVarint(value) {
   if (!isUnsigned(value)) {
-    throw new RangeError(
-      'Binary protocol supports only non-negative safe integers, got ' + value
-    )
+    throw new RangeError('Logux binary: ' + value)
   }
   let bytes = []
   do {
@@ -42,7 +33,7 @@ function encodeVarint(value) {
 
 function checkSize(buf, offset, size) {
   if (size > buf.length - offset) {
-    throw new BinaryDecodeError('Unexpected end of message')
+    throw new Error('Logux binary')
   }
 }
 
@@ -55,13 +46,13 @@ function decodeVarint(buf, offset) {
     value += (byte & 0x7f) * multiplier
     if ((byte & 0x80) === 0) {
       if (!isUnsigned(value)) {
-        throw new BinaryDecodeError('Number is too big')
+        throw new Error('Logux binary')
       }
       return [value, offset]
     }
     multiplier *= 128
   }
-  throw new BinaryDecodeError('Number is too long')
+  throw new Error('Logux binary')
 }
 
 // Every item takes at least 1 byte, so the rest of the message limits
@@ -69,7 +60,7 @@ function decodeVarint(buf, offset) {
 function decodeSize(buf, offset, max) {
   let [size, pos] = decodeVarint(buf, offset)
   if (size > max) {
-    throw new BinaryDecodeError('Size is over the limit')
+    throw new Error('Logux binary')
   }
   checkSize(buf, pos, size)
   return [size, pos]
@@ -108,7 +99,7 @@ function decodeJson(buf, offset) {
 function decodeIdTime(ctx, shift) {
   let time = shift + ctx.baseTime
   if (!isUnsigned(time)) {
-    throw new BinaryDecodeError('Wrong time in ID')
+    throw new Error('Logux binary')
   }
   return toCompat(time)
 }
@@ -130,7 +121,7 @@ function decodeActionId(ctx, buf, offset) {
     /* node:coverage ignore next 3 */
   }
 
-  throw new Error('Unknown action ID type: ' + type)
+  throw new Error('Logux binary')
 }
 
 function decodeMeta(ctx, buf, offset) {
@@ -165,7 +156,7 @@ function decodeMeta(ctx, buf, offset) {
     /* node:coverage ignore next 3 */
   }
 
-  throw new Error('Unknown meta field count: ' + fieldCount)
+  throw new Error('Logux binary')
 }
 
 function decodeAction(ctx, buf, offset) {
@@ -225,7 +216,7 @@ function decodeAction(ctx, buf, offset) {
     /* node:coverage ignore next 3 */
   }
 
-  throw new Error('Unknown action type: ' + type)
+  throw new Error('Logux binary')
 }
 
 function decodeMessage(ctx, buf) {
@@ -320,7 +311,7 @@ function decodeMessage(ctx, buf) {
     return ['debug', debugType, data]
   }
 
-  throw new Error('Unknown message type: ' + type)
+  throw new Error('Logux binary')
 }
 
 function encodeActionId(ctx, id) {
@@ -511,7 +502,7 @@ function encodeMessage(ctx, message) {
     }
     /* node:coverage ignore next 2 */
     default:
-      throw new Error('Unknown message type: ' + type)
+      throw new Error('Logux binary: ' + type)
   }
 
   return new Uint8Array(bytes)
