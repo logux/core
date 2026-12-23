@@ -1,8 +1,13 @@
 import { restoreAll, spyOn } from 'nanospy'
-import { deepStrictEqual, equal, ok } from 'node:assert'
+import { deepStrictEqual, equal, ok, throws } from 'node:assert'
 import { afterEach, test } from 'node:test'
 
-import { type Message, WsBinaryConnection } from '../index.js'
+import {
+  type Message,
+  ServerNode,
+  TestTime,
+  WsBinaryConnection
+} from '../index.js'
 import { FakeWebSocket } from '../test/fake-ws.js'
 
 interface WsBinaryInternals {
@@ -19,6 +24,10 @@ interface ErrorWithReceived extends Error {
 
 function internal(obj: object): WsBinaryInternals {
   return obj as unknown as WsBinaryInternals
+}
+
+function privateMethods(obj: object): any {
+  return obj
 }
 
 function emit(
@@ -774,4 +783,142 @@ test('stays in binary mode on receiving binary message', async () => {
 
   connection.send(['pong', 1])
   ok(connection.ws!.sent[1] instanceof Uint8Array)
+})
+
+function rejects(
+  connection: WsBinaryConnection<FakeWebSocket>,
+  received: Message[],
+  bytes: number[],
+  reason: string
+): void {
+  let errors: Error[] = []
+  let unbind = connection.on('error', e => errors.push(e))
+  emit(connection.ws, 'message', new Uint8Array(bytes).buffer)
+  unbind()
+
+  deepStrictEqual(received, [])
+  equal(errors.length, 1)
+  equal(errors[0]!.message, 'Wrong message format')
+  let cause = errors[0]!.cause as Error
+  equal(cause.name, 'BinaryDecodeError')
+  equal(cause.message, reason)
+}
+
+function repeat(byte: number, length: number): number[] {
+  return Array.from({ length }, () => byte)
+}
+
+const END = 'Unexpected end of message'
+const LIMIT = 'Size is over the limit'
+
+// Varint for 2 ** 28 - 1, which is over every size limit
+const BIG_SIZE = [0xff, 0xff, 0xff, 0x7f]
+
+test('supports the biggest safe integer', async () => {
+  let { connection, received } = await createConnection()
+
+  connection.send(['ping', Number.MAX_SAFE_INTEGER])
+  let binary = connection.ws!.sent[0] as Uint8Array
+  equal(binary.length, 9)
+  emit(connection.ws, 'message', binary.buffer)
+
+  deepStrictEqual(received, [['ping', Number.MAX_SAFE_INTEGER]])
+})
+
+test('rejects too long numbers', async () => {
+  let { connection, received } = await createConnection()
+  let long = repeat(0x80, 8)
+  rejects(connection, received, [0x70, ...long, 1], 'Number is too long')
+})
+
+test('rejects unsafe integers', async () => {
+  let { connection, received } = await createConnection()
+  let big = repeat(0xff, 7)
+  rejects(connection, received, [0x70, ...big, 0x7f], 'Number is too big')
+})
+
+test('rejects numbers without the end', async () => {
+  let { connection, received } = await createConnection()
+  rejects(connection, received, [0x70], END)
+  rejects(connection, received, [0x70, 0x80], END)
+})
+
+test('rejects sizes bigger than the rest of the message', async () => {
+  let { connection, received } = await createConnection()
+  let iv = repeat(0, 12)
+  // String
+  rejects(connection, received, [0x65, 3, 0x61, 0x62], END)
+  // JSON action
+  rejects(connection, received, [0x73, 1, 1, 0x6a, 3, 0x7b, 0x7d], END)
+  // Encrypted action
+  rejects(connection, received, [0x73, 1, 1, 0x7a, ...iv.slice(1)], END)
+  rejects(connection, received, [0x73, 1, 1, 0x7a, ...iv, 3, 1, 2], END)
+  // Actions in sync
+  rejects(connection, received, [0x73, 1, 3, 0x6a, 0], END)
+  // IDs in 0/clean
+  rejects(connection, received, [0x73, 1, 1, 0x43, 3, 10, 0], END)
+})
+
+test('rejects sizes over the limit', async () => {
+  let { connection, received } = await createConnection()
+  let iv = repeat(0, 12)
+  rejects(connection, received, [0x65, ...BIG_SIZE], LIMIT)
+  rejects(connection, received, [0x73, 1, 1, 0x6a, ...BIG_SIZE], LIMIT)
+  rejects(connection, received, [0x73, 1, 1, 0x7a, ...iv, ...BIG_SIZE], LIMIT)
+  rejects(connection, received, [0x73, 1, ...BIG_SIZE], LIMIT)
+  rejects(connection, received, [0x73, 1, 1, 0x43, ...BIG_SIZE], LIMIT)
+})
+
+test('rejects wrong time in ID', async () => {
+  let { connection, received } = await createConnection()
+  let reason = 'Wrong time in ID'
+  // Signed -1 for action ID and for meta ID
+  rejects(connection, received, [0x73, 1, 1, 0x70, 10, 1], reason)
+  rejects(connection, received, [0x73, 1, 1, 0x70, 10, 0, 2, 0, 1], reason)
+
+  internal(connection).baseTime = Number.MAX_SAFE_INTEGER
+  rejects(connection, received, [0x73, 1, 1, 0x70, 10, 2], reason)
+})
+
+test('does not send numbers unsupported by binary protocol', async () => {
+  let { connection } = await createConnection()
+  for (let value of [Infinity, -Infinity, NaN, -1, 1.5, 2 ** 53]) {
+    throws(() => {
+      connection.send(['ping', value])
+    }, RangeError)
+  }
+  deepStrictEqual(connection.ws!.sent, [])
+})
+
+test('disconnects node on malformed binary message', async () => {
+  let { connection } = await createConnection()
+  let ws = connection.ws!
+  let node = new ServerNode('server', TestTime.getLog(), connection)
+  await node.initializing
+  let clientErrors: string[] = []
+  node.on('clientError', e => clientErrors.push(e.message))
+
+  emit(ws, 'message', new Uint8Array([0x65, ...BIG_SIZE]).buffer)
+
+  equal(node.connected, false)
+  equal(connection.connected, false)
+  deepStrictEqual(clientErrors, ['Wrong message format in 65 ff ff ff 7f'])
+  equal(ws.sent.length, 1)
+  equal((ws.sent[0] as Uint8Array)[0], 0x65)
+})
+
+test('disconnects node on unsupported number in own message', async () => {
+  let { connection } = await createConnection()
+  let ws = connection.ws!
+  let node = new ServerNode('server', TestTime.getLog(), connection)
+  await node.initializing
+  let errors: Error[] = []
+  node.catch(e => errors.push(e))
+
+  privateMethods(node).sendSynced(Infinity)
+
+  equal(node.connected, false)
+  equal(errors.length, 1)
+  ok(errors[0] instanceof RangeError)
+  deepStrictEqual(ws.sent, [])
 })

@@ -40,8 +40,8 @@ export class WsConnection {
     }
   }
 
-  error(message) {
-    let err = new Error('Wrong message format')
+  error(message, cause) {
+    let err = new Error('Wrong message format', { cause })
     err.received = message
     this.emitter.emit('error', err)
   }

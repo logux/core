@@ -4,7 +4,32 @@ import { WsConnection } from '../ws-connection/index.js'
 let encoder = new TextEncoder()
 let decoder = new TextDecoder()
 
+// 7 bits per byte, so 8 bytes are enough for any safe integer
+const MAX_VARINT_BYTES = 8
+
+// Default `maxPayload` in `ws`, a bigger frame will not be received anyway
+const MAX_BYTE_LENGTH = 100 * 1024 * 1024
+
+// Actions in a single `sync` or IDs in a single `0/clean`
+const MAX_ITEMS = 1_000_000
+
+class BinaryDecodeError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'BinaryDecodeError'
+  }
+}
+
+function isUnsigned(value) {
+  return Number.isSafeInteger(value) && value >= 0
+}
+
 function encodeVarint(value) {
+  if (!isUnsigned(value)) {
+    throw new RangeError(
+      'Binary protocol supports only non-negative safe integers, got ' + value
+    )
+  }
   let bytes = []
   do {
     let byte = value & 0x7f
@@ -15,17 +40,39 @@ function encodeVarint(value) {
   return bytes
 }
 
+function checkSize(buf, offset, size) {
+  if (size > buf.length - offset) {
+    throw new BinaryDecodeError('Unexpected end of message')
+  }
+}
+
 function decodeVarint(buf, offset) {
   let value = 0
   let multiplier = 1
-  while (true) {
-    let byte = buf[offset]
+  for (let i = 0; i < MAX_VARINT_BYTES; i++) {
+    checkSize(buf, offset, 1)
+    let byte = buf[offset++]
     value += (byte & 0x7f) * multiplier
-    offset++
-    if ((byte & 0x80) === 0) break
+    if ((byte & 0x80) === 0) {
+      if (!isUnsigned(value)) {
+        throw new BinaryDecodeError('Number is too big')
+      }
+      return [value, offset]
+    }
     multiplier *= 128
   }
-  return [value, offset]
+  throw new BinaryDecodeError('Number is too long')
+}
+
+// Every item takes at least 1 byte, so the rest of the message limits
+// the number of items too
+function decodeSize(buf, offset, max) {
+  let [size, pos] = decodeVarint(buf, offset)
+  if (size > max) {
+    throw new BinaryDecodeError('Size is over the limit')
+  }
+  checkSize(buf, pos, size)
+  return [size, pos]
 }
 
 function encodeSigned(value) {
@@ -43,7 +90,7 @@ function encodeString(str) {
 }
 
 function decodeString(buf, offset) {
-  let [length, pos] = decodeVarint(buf, offset)
+  let [length, pos] = decodeSize(buf, offset, MAX_BYTE_LENGTH)
   let str = decoder.decode(buf.subarray(pos, pos + length))
   return [str, pos + length]
 }
@@ -58,10 +105,18 @@ function decodeJson(buf, offset) {
   return [JSON.parse(str), pos]
 }
 
+function decodeIdTime(ctx, shift) {
+  let time = shift + ctx.baseTime
+  if (!isUnsigned(time)) {
+    throw new BinaryDecodeError('Wrong time in ID')
+  }
+  return toCompat(time)
+}
+
 function decodeActionId(ctx, buf, offset) {
   let type = buf[offset++]
   let [shift, pos] = decodeSigned(buf, offset)
-  let timestamp = toCompat(shift + ctx.baseTime)
+  let timestamp = decodeIdTime(ctx, shift)
 
   // Implicit nodeId
   if (type === 10) {
@@ -84,7 +139,7 @@ function decodeMeta(ctx, buf, offset) {
   let [shift, pos2] = decodeSigned(buf, pos)
 
   let meta = { time }
-  let id = toCompat(shift + ctx.baseTime)
+  let id = decodeIdTime(ctx, shift)
 
   // time, shift
   if (fieldCount === 2) {
@@ -118,7 +173,7 @@ function decodeAction(ctx, buf, offset) {
 
   // 'j' — JSON action
   if (type === 0x6a) {
-    let [length, pos] = decodeVarint(buf, offset)
+    let [length, pos] = decodeSize(buf, offset, MAX_BYTE_LENGTH)
     let json = decoder.decode(buf.subarray(pos, pos + length))
     let action = JSON.parse(json)
     let [meta, end] = decodeMeta(ctx, buf, pos + length)
@@ -134,9 +189,10 @@ function decodeAction(ctx, buf, offset) {
 
   // 'Z' — encrypted with compression, 'z' — encrypted without
   if (type === 0x5a || type === 0x7a) {
+    checkSize(buf, offset, 12)
     let iv = new Uint8Array(buf.buffer, buf.byteOffset + offset, 12)
     offset += 12
-    let [length, pos] = decodeVarint(buf, offset)
+    let [length, pos] = decodeSize(buf, offset, MAX_BYTE_LENGTH)
     let d = new Uint8Array(buf.buffer, buf.byteOffset + pos, length)
     let action = {
       d: new Uint8Array(d),
@@ -157,7 +213,7 @@ function decodeAction(ctx, buf, offset) {
 
   // 'C' — 0/clean with ids
   if (type === 0x43) {
-    let [length, pos] = decodeVarint(buf, offset)
+    let [length, pos] = decodeSize(buf, offset, MAX_ITEMS)
     let ids = []
     for (let i = 0; i < length; i++) {
       let [id, next] = decodeActionId(ctx, buf, pos)
@@ -235,7 +291,7 @@ function decodeMessage(ctx, buf) {
   // 's' — sync
   if (type === 0x73) {
     let [synced, pos] = decodeVarint(buf, offset)
-    let [count, pos2] = decodeVarint(buf, pos)
+    let [count, pos2] = decodeSize(buf, pos, MAX_ITEMS)
     let msg = ['sync', synced]
     for (let i = 0; i < count; i++) {
       let [action, meta, end] = decodeAction(ctx, buf, pos2)
@@ -515,14 +571,14 @@ export class WsBinaryConnection extends WsConnection {
         }
         trackMessage(this, message, false)
         this.emitter.emit('message', message)
-      } catch {
+      } catch (e) {
         if (typeof data === 'string') {
-          this.error(data)
+          this.error(data, e)
         } else {
           let hex = Array.from(new Uint8Array(data).subarray(0, 20), b => {
             return b.toString(16).padStart(2, '0')
           }).join(' ')
-          this.error(hex)
+          this.error(hex, e)
         }
       }
     }
