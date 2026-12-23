@@ -2,6 +2,10 @@
 
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## 0.12.5
+
+- Fixed server crash on special binary messages (by @sofly).
+
 ## 0.12.4
 
 - Fixed `TypeError` on `null` in message (by @sofly).
