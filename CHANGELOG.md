@@ -2,6 +2,10 @@
 
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## 0.12.6
+
+- Reduced size in JS bundle.
+
 ## 0.12.5
 
 - Fixed server crash on special binary messages (by @sofly).
